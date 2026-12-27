@@ -62,7 +62,7 @@ pub fn calibrate_minmax(data: &[f32], channels: u8) -> Result<CalibrationStats> 
     let mut bin_scales = [0.0_f64; 3];
     for ch in 0..active {
         let range = f64::from(max_v[ch]) - f64::from(min_v[ch]);
-        if range > f64::from(f32::EPSILON) {
+        if range > 0.0 && range.is_finite() {
             bin_scales[ch] = (HIST_BINS - 1) as f64 / range;
         }
     }
@@ -78,7 +78,8 @@ pub fn calibrate_minmax(data: &[f32], channels: u8) -> Result<CalibrationStats> 
             } else {
                 0
             };
-            hist[ch * HIST_BINS + bin] += 1;
+            let slot = &mut hist[ch * HIST_BINS + bin];
+            *slot = slot.checked_add(1).ok_or(LeafMdError::DimensionOverflow)?;
         }
     }
 
@@ -99,13 +100,21 @@ pub fn calibrate_minmax(data: &[f32], channels: u8) -> Result<CalibrationStats> 
         max_v[ch] = 0.0;
     }
 
-    let range = g_max - g_min;
-    let (scale, zero_point) = if range <= f32::EPSILON || !range.is_finite() {
+    // Include zero in asymmetric INT8 calibration range to avoid saturating one-sided inputs.
+    let range_min = f64::from(g_min.min(0.0));
+    let range_max = f64::from(g_max.max(0.0));
+    let range = range_max - range_min;
+    let (scale, zero_point) = if range <= 0.0 || !range.is_finite() {
         (1.0_f32, 0_i8)
     } else {
-        let sc = range / 255.0;
-        let zp = ((-g_min / sc).round() - 128.0).clamp(-128.0, 127.0) as i8;
-        (sc, zp)
+        let sc64 = range / 255.0;
+        let sc = sc64 as f32;
+        if sc <= 0.0 || !sc.is_finite() {
+            (1.0_f32, 0_i8)
+        } else {
+            let zp = ((-range_min / sc64).round() - 128.0).clamp(-128.0, 127.0) as i8;
+            (sc, zp)
+        }
     };
 
     Ok(CalibrationStats {
@@ -130,9 +139,12 @@ fn kl_divergence_for_threshold(hist: &[u32; KL_BINS], total: f64, cutoff: usize)
     }
     p[cutoff - 1] += tail;
 
+    // Build quantized distribution Q from the un-folded truncated histogram so tail mass
+    // is properly penalized at lower cutoffs (including cutoff == QUANT_BINS).
     let mut bucket_sum = [0.0_f64; QUANT_BINS];
     let mut bucket_nz = [0_usize; QUANT_BINS];
-    for (k, &val) in p[..cutoff].iter().enumerate() {
+    for (k, &count) in hist[..cutoff].iter().enumerate() {
+        let val = f64::from(count);
         let b = (k * QUANT_BINS) / cutoff;
         bucket_sum[b] += val;
         if val > 0.0 {
@@ -140,16 +152,29 @@ fn kl_divergence_for_threshold(hist: &[u32; KL_BINS], total: f64, cutoff: usize)
         }
     }
 
+    let mut q_total = 0.0_f64;
+    for &s in &bucket_sum {
+        q_total += s;
+    }
+    if q_total <= 0.0 {
+        return f64::INFINITY;
+    }
+
     let mut div = 0.0_f64;
-    let inv_total = 1.0 / total;
+    let inv_p_total = 1.0 / total;
+    let inv_q_total = 1.0 / q_total;
     for (k, &pk_raw) in p[..cutoff].iter().enumerate() {
         if pk_raw <= 0.0 {
             continue;
         }
         let b = (k * QUANT_BINS) / cutoff;
-        let qk_raw = bucket_sum[b] / bucket_nz[b] as f64;
-        let pk = pk_raw * inv_total;
-        let qk = (qk_raw * inv_total).max(KL_EPS);
+        let qk = if bucket_nz[b] > 0 && hist[k] > 0 {
+            let qk_raw = bucket_sum[b] / bucket_nz[b] as f64;
+            (qk_raw * inv_q_total).max(KL_EPS)
+        } else {
+            KL_EPS
+        };
+        let pk = pk_raw * inv_p_total;
         div += pk * (pk / qk).ln();
     }
     div
@@ -167,7 +192,7 @@ pub fn calibrate_kl_divergence(data: &[f32], channels: u8) -> Result<(Calibratio
     for ch in 0..active {
         max_abs = max_abs.max(stats.min[ch].abs()).max(stats.max[ch].abs());
     }
-    if max_abs <= f32::EPSILON || !max_abs.is_finite() {
+    if max_abs <= 0.0 || !max_abs.is_finite() {
         stats.scale = 1.0;
         stats.zero_point = 0;
         return Ok((stats, 0.0));
@@ -181,7 +206,8 @@ pub fn calibrate_kl_divergence(data: &[f32], channels: u8) -> Result<(Calibratio
             let idx = (f64::from(val.abs()) * inv_step)
                 .floor()
                 .clamp(0.0, (KL_BINS - 1) as f64) as usize;
-            hist[idx] += 1;
+            let slot = &mut hist[idx];
+            *slot = slot.checked_add(1).ok_or(LeafMdError::DimensionOverflow)?;
             total += 1.0;
         }
     }
@@ -196,9 +222,13 @@ pub fn calibrate_kl_divergence(data: &[f32], channels: u8) -> Result<(Calibratio
         }
     }
 
-    let threshold = (best_cutoff as f32 - 0.5) * (max_abs / KL_BINS as f32);
-    let scale = (threshold / 127.0).max(f32::EPSILON);
-    stats.scale = scale;
+    let threshold = ((best_cutoff as f64 - 0.5) * (f64::from(max_abs) / KL_BINS as f64)) as f32;
+    let scale = threshold / 127.0;
+    stats.scale = if scale > 0.0 && scale.is_finite() {
+        scale
+    } else {
+        1.0
+    };
     stats.zero_point = 0;
     Ok((stats, threshold))
 }
