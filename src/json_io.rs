@@ -44,7 +44,7 @@ impl JsonValue {
     /// Returns the finite floating-point number if this value is a JSON number.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
-            Self::Number(n) => Some(*n),
+            Self::Number(n) if n.is_finite() => Some(*n),
             _ => None,
         }
     }
@@ -60,7 +60,8 @@ impl JsonValue {
     /// Converts an integral finite JSON number to `u64` if exact and non-negative.
     pub fn as_u64(&self) -> Option<u64> {
         let n = self.as_f64()?;
-        if n >= 0.0 && n.fract() == 0.0 && n <= (u64::MAX as f64) {
+        // 2^64 is the exact f64 value that u64::MAX rounds up to; exclude it strictly.
+        if n >= 0.0 && n.fract() == 0.0 && n < 18_446_744_073_709_551_616.0_f64 {
             Some(n as u64)
         } else {
             None
@@ -69,6 +70,7 @@ impl JsonValue {
 }
 
 struct Parser<'a> {
+    input: &'a str,
     bytes: &'a [u8],
     pos: usize,
 }
@@ -76,6 +78,7 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn new(input: &'a str) -> Self {
         Self {
+            input,
             bytes: input.as_bytes(),
             pos: 0,
         }
@@ -116,9 +119,6 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_value(&mut self, depth: usize) -> Result<JsonValue> {
-        if depth > MAX_DEPTH {
-            return Err(self.err("nesting depth exceeded"));
-        }
         self.skip_ws();
         match self
             .peek()
@@ -137,8 +137,18 @@ impl<'a> Parser<'a> {
                 Ok(JsonValue::Bool(false))
             }
             b'"' => Ok(JsonValue::String(self.parse_string()?)),
-            b'[' => self.parse_array(depth + 1),
-            b'{' => self.parse_object(depth + 1),
+            b'[' => {
+                if depth >= MAX_DEPTH {
+                    return Err(self.err("nesting depth exceeded"));
+                }
+                self.parse_array(depth + 1)
+            }
+            b'{' => {
+                if depth >= MAX_DEPTH {
+                    return Err(self.err("nesting depth exceeded"));
+                }
+                self.parse_object(depth + 1)
+            }
             b'-' | b'0'..=b'9' => self.parse_number(),
             other => Err(self.err(format!("unexpected byte '{}'", other as char))),
         }
@@ -202,9 +212,7 @@ impl<'a> Parser<'a> {
                 0x00..=0x1F => return Err(self.err("unescaped control character")),
                 _ => {
                     let start = self.pos - 1;
-                    let rest = std::str::from_utf8(&self.bytes[start..])
-                        .map_err(|_| self.err("invalid UTF-8 in string"))?;
-                    let ch = rest
+                    let ch = self.input[start..]
                         .chars()
                         .next()
                         .ok_or_else(|| self.err("unexpected end of string"))?;
