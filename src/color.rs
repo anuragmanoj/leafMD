@@ -410,35 +410,49 @@ pub fn normalize_in_place(
         });
     }
 
+    let active_std = [
+        std[0] > NORM_EPSILON,
+        std[1] > NORM_EPSILON,
+        std[2] > NORM_EPSILON,
+    ];
     let inv_std = [
-        if std[0] > NORM_EPSILON {
-            1.0 / std[0]
+        if active_std[0] {
+            1.0_f64 / f64::from(std[0])
         } else {
-            0.0
+            0.0_f64
         },
-        if std[1] > NORM_EPSILON {
-            1.0 / std[1]
+        if active_std[1] {
+            1.0_f64 / f64::from(std[1])
         } else {
-            0.0
+            0.0_f64
         },
-        if std[2] > NORM_EPSILON {
-            1.0 / std[2]
+        if active_std[2] {
+            1.0_f64 / f64::from(std[2])
         } else {
-            0.0
+            0.0_f64
         },
     ];
+    let mean64 = [f64::from(mean[0]), f64::from(mean[1]), f64::from(mean[2])];
 
     match c {
         1 => {
-            for v in data.iter_mut() {
-                *v = (*v - mean[0]) * inv_std[0];
+            if active_std[0] {
+                for v in data.iter_mut() {
+                    *v = ((f64::from(*v) - mean64[0]) * inv_std[0]) as f32;
+                }
+            } else {
+                data.fill(0.0);
             }
         }
         3 | 4 => {
             for px in data.chunks_exact_mut(c) {
-                px[0] = (px[0] - mean[0]) * inv_std[0];
-                px[1] = (px[1] - mean[1]) * inv_std[1];
-                px[2] = (px[2] - mean[2]) * inv_std[2];
+                for ch in 0..3 {
+                    px[ch] = if active_std[ch] {
+                        ((f64::from(px[ch]) - mean64[ch]) * inv_std[ch]) as f32
+                    } else {
+                        0.0
+                    };
+                }
             }
         }
         _ => unreachable!("validated above"),
