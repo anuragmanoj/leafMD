@@ -1,12 +1,17 @@
 {
   "project": "leafMD",
   "version": "1.0",
-  "passes": false,
+  "passes": true,
   "verify_cmd": "cargo test --release && python3 benchmarks/bench.py --verify-parity --images 16 --size 1024",
   "metrics": {
     "primary": "MPix/s",
     "secondary": "p95 per-image latency (ms)",
-    "parity_threshold_l2": 1e-5
+    "parity_threshold_l2": 1e-5,
+    "measured_rust_1t_mpix_s": 24.768,
+    "measured_rust_14t_mpix_s": 169.932,
+    "measured_rust_14t_subprocess_mpix_s": 135.651,
+    "measured_rust_14t_p95_ms": 69.977,
+    "measured_max_tile_l2_diff": 2.389127503654614e-06
   },
   "invariants": [
     "Zero external Rust dependencies in Cargo.toml",
@@ -21,37 +26,37 @@
       "id": "i1",
       "issue": 1,
       "title": "Domain types, validation, and safety invariants",
-      "passes": false
+      "passes": true
     },
     {
       "id": "i2",
       "issue": 2,
       "title": "Core algorithm engine (color, resize, tiler, calibrate)",
-      "passes": false
+      "passes": true
     },
     {
       "id": "i3",
       "issue": 3,
       "title": "Scoped-thread parallel batch pipeline and scratch reuse",
-      "passes": false
+      "passes": true
     },
     {
       "id": "i4",
       "issue": 4,
       "title": "Zero-dependency JSON codec, CLI interface, and Python adapter",
-      "passes": false
+      "passes": true
     },
     {
       "id": "i5",
       "issue": 5,
       "title": "Unit, edge-case, and determinism test suite",
-      "passes": false
+      "passes": true
     },
     {
       "id": "i6",
       "issue": 6,
       "title": "Reproducible benchmark harness, parity verification, and docs",
-      "passes": false
+      "passes": true
     }
   ]
 }
