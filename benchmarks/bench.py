@@ -203,6 +203,10 @@ def extract_tiles_py(
 def calibrate_py(
     data: list[float], ch: int, method: str
 ) -> tuple[dict[str, Any], float | None]:
+    if ch not in (1, 3, 4):
+        raise ValueError(f"unsupported channel count {ch}; expected 1, 3, or 4")
+    if not data or len(data) % ch != 0:
+        raise ValueError("calibration buffer must be non-empty and aligned to channels")
     active = 1 if ch == 1 else 3
     px_count = len(data) // ch
     min_v = [math.inf] * 3
@@ -292,17 +296,21 @@ def calibrate_py(
                     continue
                 inv_p = 1.0 / total
                 inv_q = 1.0 / q_total
+                q_raw = [
+                    (bucket_sum[b] / bucket_nz[b]) * inv_q
+                    if (bucket_nz[(k * QUANT_BINS) // cutoff] > 0 and kl_hist[k] > 0)
+                    else 0.0
+                    for k, b in ((k, (k * QUANT_BINS) // cutoff) for k in range(cutoff))
+                ]
+                q_smooth = [max(v, KL_EPS) for v in q_raw]
+                q_norm = sum(q_smooth)
                 div = 0.0
                 for k in range(cutoff):
                     pk_raw = float(kl_hist[k]) + (tail if k == cutoff - 1 else 0.0)
                     if pk_raw <= 0.0:
                         continue
-                    b = (k * QUANT_BINS) // cutoff
-                    if bucket_nz[b] > 0 and kl_hist[k] > 0:
-                        qk = max((bucket_sum[b] / bucket_nz[b]) * inv_q, KL_EPS)
-                    else:
-                        qk = KL_EPS
                     pk = pk_raw * inv_p
+                    qk = q_smooth[k] / q_norm
                     div += pk * math.log(pk / qk)
                 if div < best_div:
                     best_div = div
