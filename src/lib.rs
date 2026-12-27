@@ -1,5 +1,6 @@
 pub mod color;
 pub mod resize;
+pub mod tiler;
 pub mod types;
 pub mod validate;
 
@@ -11,6 +12,7 @@ pub use resize::{
     resize_antialiased, resize_antialiased_with_scratch, resize_bilinear, resize_image,
     resize_linear_image, ResizeShape,
 };
+pub use tiler::{extract_tiles, map_coord};
 pub use types::{
     CalibrationStats, ColorSpace, ImageBuffer, LeafMdError, PadMode, PixelData, Result, Tile,
     TileSpec, HIST_BINS, MAX_PIXELS, MAX_TILES_PER_IMAGE, NORM_EPSILON,
