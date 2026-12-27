@@ -41,3 +41,16 @@
 - **Summary:** Implement a strict RFC 8259 JSON parser/serializer in `src/json_io.rs` and support a deterministic SplitMix64 synthetic batch mode alongside explicit pixel-array payloads.
 - **Rationale:** Keeps IPC dependency-free and lets benchmarks measure both raw in-engine compute throughput and end-to-end subprocess latency without multi-megabyte JSON serialization dominating IPC.
 - **Alternatives Considered:** Requiring external JSON crates or only passing raw float arrays through stdin; rejected for dependency policy and IPC distortion.
+
+## ADR-007: Review-Driven Safety Hardening and Measured Parity Verification
+- **Status:** Accepted
+- **Date:** 2026-12-27
+- **Summary:** Document key safety refinements made during implementation review and record measured release parity/performance metrics.
+- **Decisions Captured:**
+  - Encapsulated `ImageBuffer` fields as `pub(crate)` with read-only accessors to prevent bypassing validation invariants.
+  - Ordered separable resize to minimize intermediate buffer area and accumulated box weights in `f64`.
+  - Built KL-divergence quantized distribution `Q` from the un-folded truncated histogram while folding tail mass only into `P`; included `0.0` in asymmetric Min-Max range calculations with `f64` arithmetic and checked histogram increments.
+  - Replaced `scope.spawn` with `Builder::spawn_scoped`, joined every handle unconditionally before returning errors, and used saturating pixel summation.
+  - Enforced strict optional-field type checks, `f32` finiteness after cast, `2^64` exclusion in `as_u64`, O(1) UTF-8 string decoding, and bounded synthetic batch allocations.
+- **Measured Outcome:** Rust vs pure-Python parity max tile L2 diff `2.389e-06` (`< 1e-5`); `16x1024x1024x3` release throughput `22.93 MPix/s` (1t) and `161.911 MPix/s` (14t engine, `130.538 MPix/s` subprocess, `p95 = 70.381 ms`) with identical FNV-1a checksums across thread counts; `45.9x` single-thread speedup vs pure Python on `2x128x128x3`.
+- **Alternatives Considered:** Keeping unencapsulated structs or skipping full KL tail comparison; rejected due to invariant bypasses and cutoff-128 degeneracy.

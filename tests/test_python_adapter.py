@@ -76,6 +76,18 @@ class TestLeafMdAdapter(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             leafmd_py.run_batch({"mode": "unknown"}, bin_path=self.binary)
 
+    def test_benchmark_calibrate_channel_guard_and_sparse_tail(self) -> None:
+        sys.path.insert(0, str(ROOT / "benchmarks"))
+        import bench
+
+        with self.assertRaises(ValueError):
+            bench.calibrate_py([0.1, 0.2], 2, "minmax")
+        sparse = [0.0] * 100 + [0.01] * 20 + [10.0]
+        stats, threshold = bench.calibrate_py(sparse, 1, "kl")
+        self.assertIsNotNone(threshold)
+        self.assertGreater(stats["scale"], 0.0)
+        self.assertLess(threshold, 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()

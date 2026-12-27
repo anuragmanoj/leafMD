@@ -160,13 +160,10 @@ fn kl_divergence_for_threshold(hist: &[u32; KL_BINS], total: f64, cutoff: usize)
         return f64::INFINITY;
     }
 
-    let mut div = 0.0_f64;
-    let inv_p_total = 1.0 / total;
     let inv_q_total = 1.0 / q_total;
-    for (k, &pk_raw) in p[..cutoff].iter().enumerate() {
-        if pk_raw <= 0.0 {
-            continue;
-        }
+    let mut q_smooth = [0.0_f64; KL_BINS];
+    let mut q_norm = 0.0_f64;
+    for k in 0..cutoff {
         let b = (k * QUANT_BINS) / cutoff;
         let qk = if bucket_nz[b] > 0 && hist[k] > 0 {
             let qk_raw = bucket_sum[b] / bucket_nz[b] as f64;
@@ -174,7 +171,18 @@ fn kl_divergence_for_threshold(hist: &[u32; KL_BINS], total: f64, cutoff: usize)
         } else {
             KL_EPS
         };
+        q_smooth[k] = qk;
+        q_norm += qk;
+    }
+
+    let mut div = 0.0_f64;
+    let inv_p_total = 1.0 / total;
+    for (k, &pk_raw) in p[..cutoff].iter().enumerate() {
+        if pk_raw <= 0.0 {
+            continue;
+        }
         let pk = pk_raw * inv_p_total;
+        let qk = q_smooth[k] / q_norm;
         div += pk * (pk / qk).ln();
     }
     div
