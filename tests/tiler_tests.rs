@@ -79,8 +79,8 @@ fn row_major_tile_ids_are_ordered() {
     let (tiles, gap) = extract_tiles(&img, 4, 4, 1, &spec).expect("ok");
     assert!(!gap);
     let ids: Vec<u32> = tiles.iter().map(|t| t.id).collect();
+    let origins: Vec<(u32, u32)> = tiles.iter().map(|t| (t.x, t.y)).collect();
     assert_eq!(ids, vec![0, 1, 2, 3]);
-    assert_eq!(tiles[3].x, 2);
-    assert_eq!(tiles[3].y, 2);
+    assert_eq!(origins, vec![(0, 0), (2, 0), (0, 2), (2, 2)]);
     assert_eq!(tiles[3].data, vec![10.0, 11.0, 14.0, 15.0]);
 }

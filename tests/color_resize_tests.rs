@@ -86,6 +86,7 @@ fn resize_handles_1x1_constant_box_and_mixed_axes() {
     resize_antialiased_with_scratch(&col, shape, &mut scratch, &mut out).expect("mixed resize");
     assert_eq!(out.len(), 64);
     assert!(scratch.len() <= 64);
+    assert!(scratch.capacity() <= 64);
     assert!(out.iter().all(|&v| (v - 0.75).abs() < 1e-6));
 
     // Identity fast-path preserves linear values exactly.
