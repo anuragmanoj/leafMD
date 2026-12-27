@@ -244,29 +244,56 @@ pub fn process_batch(images: &[ImageBuffer], config: &PipelineConfig) -> Result<
     let next_idx = AtomicUsize::new(0);
     let worker_outputs: Result<Vec<Vec<ImageResult>>> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(threads_used);
-        for _ in 0..threads_used {
+        let mut first_err: Option<crate::types::LeafMdError> = None;
+
+        for worker_id in 0..threads_used {
             let next_ref = &next_idx;
-            handles.push(scope.spawn(move || -> Result<Vec<ImageResult>> {
-                let mut scratch = ScratchBuffers::default();
-                let mut local = Vec::new();
-                loop {
-                    let idx = next_ref.fetch_add(1, Ordering::Relaxed);
-                    if idx >= images.len() {
-                        break;
+            let spawn_res = std::thread::Builder::new()
+                .name(format!("leafmd-worker-{worker_id}"))
+                .spawn_scoped(scope, move || -> Result<Vec<ImageResult>> {
+                    let mut scratch = ScratchBuffers::default();
+                    let mut local = Vec::new();
+                    loop {
+                        let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                        if idx >= images.len() {
+                            break;
+                        }
+                        local.push(process_image(idx, &images[idx], config, &mut scratch)?);
                     }
-                    local.push(process_image(idx, &images[idx], config, &mut scratch)?);
+                    Ok(local)
+                });
+            match spawn_res {
+                Ok(handle) => handles.push(handle),
+                Err(err) => {
+                    next_idx.store(images.len(), Ordering::Relaxed);
+                    first_err.get_or_insert_with(|| {
+                        crate::types::LeafMdError::Io(format!("worker spawn failed: {err}"))
+                    });
+                    break;
                 }
-                Ok(local)
-            }));
+            }
         }
-        let mut collected = Vec::with_capacity(threads_used);
+
+        // Join every spawned worker before returning any error so panics cannot escape scope.
+        let mut collected = Vec::with_capacity(handles.len());
         for handle in handles {
-            let res = handle.join().map_err(|_| {
-                crate::types::LeafMdError::Io("worker thread panicked".to_string())
-            })??;
-            collected.push(res);
+            match handle.join() {
+                Ok(Ok(batch)) => collected.push(batch),
+                Ok(Err(err)) => {
+                    first_err.get_or_insert(err);
+                }
+                Err(_) => {
+                    first_err.get_or_insert_with(|| {
+                        crate::types::LeafMdError::Io("worker thread panicked".to_string())
+                    });
+                }
+            }
         }
-        Ok(collected)
+
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(collected),
+        }
     });
 
     let mut results = Vec::with_capacity(images.len());
@@ -278,7 +305,7 @@ pub fn process_batch(images: &[ImageBuffer], config: &PipelineConfig) -> Result<
     let total_pixels: u64 = images
         .iter()
         .map(|img| u64::from(img.width()) * u64::from(img.height()))
-        .sum();
+        .fold(0_u64, u64::saturating_add);
     let total_ms = start.elapsed().as_secs_f64() * 1000.0;
     let mpix_per_sec = if total_ms > 0.0 {
         (total_pixels as f64 / 1_000_000.0) / (total_ms / 1000.0)
