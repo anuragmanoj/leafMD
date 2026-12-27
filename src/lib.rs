@@ -1,5 +1,6 @@
 pub mod calibrate;
 pub mod color;
+pub mod json_io;
 pub mod pipeline;
 pub mod resize;
 pub mod tiler;
@@ -11,6 +12,7 @@ pub use color::{
     linear_rgb_to_lab, linear_to_srgb_f32, linear_to_srgb_u8, normalize_in_place,
     srgb_f32_to_linear, srgb_u8_to_linear, to_linear, to_linear_into, SRGB_TO_LINEAR_LUT,
 };
+pub use json_io::{parse_json, to_json_string, JsonValue};
 pub use pipeline::{
     checksum_tiles, effective_threads, process_batch, process_batch_single, process_image,
     BatchResult, CalibrationMethod, ImageResult, PipelineConfig, ScratchBuffers,
