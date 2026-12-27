@@ -16,7 +16,7 @@ struct BoxSpan {
 struct BoxTable {
     spans: Vec<BoxSpan>,
     indices: Vec<usize>,
-    weights: Vec<f32>,
+    weights: Vec<f64>,
 }
 
 fn build_linear_table(in_len: u32, out_len: u32) -> Vec<LinearTap> {
@@ -57,13 +57,13 @@ fn build_box_table(in_len: u32, out_len: u32) -> BoxTable {
             let overlap = (right - left).max(0.0);
             if overlap > 0.0 {
                 indices.push(src_i);
-                weights.push(overlap as f32);
+                weights.push(overlap);
                 w_sum += overlap;
             }
         }
 
         if w_sum > 0.0 {
-            let inv = (1.0 / w_sum) as f32;
+            let inv = 1.0 / w_sum;
             for w in &mut weights[span_start..] {
                 *w *= inv;
             }
@@ -108,13 +108,13 @@ fn resample_horizontal(
             for (ox, span) in table.spans.iter().enumerate() {
                 let dst_px = &mut dst_row[ox * channels..(ox + 1) * channels];
                 for c in 0..channels {
-                    let mut acc = 0.0_f32;
+                    let mut acc = 0.0_f64;
                     for k in 0..span.len {
                         let idx = table.indices[span.start + k];
                         let w = table.weights[span.start + k];
-                        acc += src_row[idx * channels + c] * w;
+                        acc += f64::from(src_row[idx * channels + c]) * w;
                     }
-                    dst_px[c] = acc;
+                    dst_px[c] = acc as f32;
                 }
             }
         }
@@ -156,15 +156,20 @@ fn resample_vertical(
 
     if dst_h < src_h {
         let table = build_box_table(src_h, dst_h);
+        let mut row_acc = vec![0.0_f64; row_elems];
         for (oy, span) in table.spans.iter().enumerate() {
-            let dst_row = &mut out[oy * row_elems..(oy + 1) * row_elems];
+            row_acc.fill(0.0);
             for k in 0..span.len {
                 let sy = table.indices[span.start + k];
                 let w = table.weights[span.start + k];
                 let src_row = &src[sy * row_elems..(sy + 1) * row_elems];
-                for (d, &s) in dst_row.iter_mut().zip(src_row.iter()) {
-                    *d += s * w;
+                for (d, &s) in row_acc.iter_mut().zip(src_row.iter()) {
+                    *d += f64::from(s) * w;
                 }
+            }
+            let dst_row = &mut out[oy * row_elems..(oy + 1) * row_elems];
+            for (d, &a) in dst_row.iter_mut().zip(row_acc.iter()) {
+                *d = a as f32;
             }
         }
     } else {
@@ -291,9 +296,17 @@ pub fn resize_antialiased_with_scratch(
     } else if src_h == dst_h {
         resample_horizontal(src, src_w, src_h, c, dst_w, out);
     } else {
-        let _mid_len = checked_buffer_len(dst_w, src_h, channels)?;
-        resample_horizontal(src, src_w, src_h, c, dst_w, scratch);
-        resample_vertical(scratch, dst_w, src_h, c, dst_h, out);
+        let h_first_area = u64::from(dst_w) * u64::from(src_h);
+        let v_first_area = u64::from(src_w) * u64::from(dst_h);
+        if h_first_area <= v_first_area {
+            let _mid_len = checked_buffer_len(dst_w, src_h, channels)?;
+            resample_horizontal(src, src_w, src_h, c, dst_w, scratch);
+            resample_vertical(scratch, dst_w, src_h, c, dst_h, out);
+        } else {
+            let _mid_len = checked_buffer_len(src_w, dst_h, channels)?;
+            resample_vertical(src, src_w, src_h, c, dst_h, scratch);
+            resample_horizontal(scratch, src_w, dst_h, c, dst_w, out);
+        }
     }
 
     validate_finite(out, "resize output")?;
