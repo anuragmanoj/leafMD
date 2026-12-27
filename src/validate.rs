@@ -92,6 +92,11 @@ pub fn validate_tile_spec(spec: &TileSpec) -> Result<()> {
     Ok(())
 }
 
+/// Returns `true` when tile stride exceeds tile dimensions, leaving uncovered gaps.
+pub fn has_stride_gap(spec: &TileSpec) -> bool {
+    spec.stride_x > spec.tile_w || spec.stride_y > spec.tile_h
+}
+
 /// Computes `(nx, ny)` tile grid dimensions and verifies tile and output bounds.
 pub fn checked_tile_grid(
     width: u32,

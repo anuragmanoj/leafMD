@@ -67,13 +67,57 @@ impl PixelData {
 }
 
 /// Validated owned contiguous image buffer.
+///
+/// Fields are private so callers must construct buffers through validated constructors.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageBuffer {
-    pub width: u32,
-    pub height: u32,
-    pub channels: u8,
-    pub color_space: ColorSpace,
-    pub data: PixelData,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) channels: u8,
+    pub(crate) color_space: ColorSpace,
+    pub(crate) data: PixelData,
+}
+
+impl ImageBuffer {
+    /// Image width in pixels.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Image height in pixels.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Number of interleaved channels (`1`, `3`, or `4`).
+    pub fn channels(&self) -> u8 {
+        self.channels
+    }
+
+    /// Color space of the stored pixels.
+    pub fn color_space(&self) -> ColorSpace {
+        self.color_space
+    }
+
+    /// Read-only view of the underlying pixel storage.
+    pub fn data(&self) -> &PixelData {
+        &self.data
+    }
+
+    /// Returns the underlying `u8` slice when stored as bytes.
+    pub fn as_u8(&self) -> Option<&[u8]> {
+        self.data.as_u8()
+    }
+
+    /// Returns the underlying `f32` slice when stored as floats.
+    pub fn as_f32(&self) -> Option<&[f32]> {
+        self.data.as_f32()
+    }
+
+    /// Consumes the buffer and returns its pixel storage.
+    pub fn into_data(self) -> PixelData {
+        self.data
+    }
 }
 
 /// Tile extraction grid and boundary padding configuration.

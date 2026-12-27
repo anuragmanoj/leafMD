@@ -1,6 +1,6 @@
 use leafmd::{
-    checked_buffer_len, checked_tile_grid, validate_norm_params, validate_tile_spec, ColorSpace,
-    ImageBuffer, LeafMdError, PadMode, TileSpec, MAX_PIXELS,
+    checked_buffer_len, checked_tile_grid, has_stride_gap, validate_norm_params,
+    validate_tile_spec, ColorSpace, ImageBuffer, LeafMdError, PadMode, TileSpec, MAX_PIXELS,
 };
 
 #[test]
@@ -94,4 +94,33 @@ fn rejects_excessive_tile_grid_output() {
         pad_mode: PadMode::Clamp,
     };
     assert!(checked_tile_grid(512, 512, 3, &spec).is_err());
+}
+
+#[test]
+fn reports_stride_gaps_and_exposes_validated_accessors() {
+    let gap_x = TileSpec {
+        tile_w: 2,
+        tile_h: 4,
+        stride_x: 8,
+        stride_y: 2,
+        pad_mode: PadMode::Zero,
+    };
+    let gap_y = TileSpec {
+        tile_w: 4,
+        tile_h: 2,
+        stride_x: 2,
+        stride_y: 5,
+        pad_mode: PadMode::Clamp,
+    };
+    assert!(has_stride_gap(&gap_x));
+    assert!(has_stride_gap(&gap_y));
+    assert_eq!(checked_tile_grid(5, 4, 1, &gap_x), Ok((2, 1)));
+
+    let img = ImageBuffer::from_u8(2, 1, 3, ColorSpace::Srgb, vec![10, 20, 30, 40, 50, 60])
+        .expect("valid image");
+    assert_eq!(img.width(), 2);
+    assert_eq!(img.height(), 1);
+    assert_eq!(img.channels(), 3);
+    assert_eq!(img.color_space(), ColorSpace::Srgb);
+    assert_eq!(img.as_u8().unwrap().len(), 6);
 }
