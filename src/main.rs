@@ -64,6 +64,40 @@ fn opt_u32(map: &BTreeMap<String, JsonValue>, key: &str) -> Result<Option<u32>> 
     }
 }
 
+const MAX_BATCH_BYTES: usize = 256 * 1024 * 1024;
+const MAX_SYNTHETIC_IMAGES: usize = 1024;
+
+fn opt_str<'a>(
+    map: &'a BTreeMap<String, JsonValue>,
+    key: &str,
+    default: &'a str,
+) -> Result<&'a str> {
+    match map.get(key) {
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(v) => v
+            .as_str()
+            .ok_or_else(|| LeafMdError::InvalidJson(format!("'{key}' must be a string"))),
+    }
+}
+
+fn opt_u64(map: &BTreeMap<String, JsonValue>, key: &str, default: u64) -> Result<u64> {
+    match map.get(key) {
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(v) => v.as_u64().ok_or_else(|| {
+            LeafMdError::InvalidJson(format!("'{key}' must be a non-negative integer"))
+        }),
+    }
+}
+
+fn opt_bool(map: &BTreeMap<String, JsonValue>, key: &str, default: bool) -> Result<bool> {
+    match map.get(key) {
+        None | Some(JsonValue::Null) => Ok(default),
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| LeafMdError::InvalidJson(format!("'{key}' must be a boolean"))),
+    }
+}
+
 fn parse_f32_triple(val: &JsonValue, name: &str) -> Result<[f32; 3]> {
     let arr = val
         .as_array()
@@ -78,7 +112,11 @@ fn parse_f32_triple(val: &JsonValue, name: &str) -> Result<[f32; 3]> {
         let n = item
             .as_f64()
             .ok_or_else(|| LeafMdError::InvalidJson(format!("{name}[{i}] must be numeric")))?;
-        out[i] = n as f32;
+        let f = n as f32;
+        if !f.is_finite() {
+            return Err(LeafMdError::NonFiniteValue("normalization parameter"));
+        }
+        out[i] = f;
     }
     Ok(out)
 }
@@ -109,22 +147,14 @@ fn parse_request(
     cli_threads: Option<usize>,
 ) -> Result<(Vec<ImageBuffer>, PipelineConfig)> {
     let map = req_obj(root, "request")?;
-    let mode = map
-        .get("mode")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("pixels");
+    let mode = opt_str(map, "mode", "pixels")?;
 
     let tile_obj = req_obj(
         map.get("tile")
             .ok_or_else(|| LeafMdError::InvalidJson("missing 'tile' object".to_string()))?,
         "tile",
     )?;
-    let pad_mode = parse_pad_mode(
-        tile_obj
-            .get("pad_mode")
-            .and_then(JsonValue::as_str)
-            .unwrap_or("clamp"),
-    )?;
+    let pad_mode = parse_pad_mode(opt_str(tile_obj, "pad_mode", "clamp")?)?;
     let tile_spec = TileSpec {
         tile_w: req_u32(tile_obj, "tile_w")?,
         tile_h: req_u32(tile_obj, "tile_h")?,
@@ -157,11 +187,7 @@ fn parse_request(
         }
     };
 
-    let calibration = match map
-        .get("calibration")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("minmax")
-    {
+    let calibration = match opt_str(map, "calibration", "minmax")? {
         "minmax" => CalibrationMethod::MinMax,
         "kl" => CalibrationMethod::KlDivergence,
         other => {
@@ -171,27 +197,47 @@ fn parse_request(
         }
     };
 
-    let json_threads = map.get("threads").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+    let json_threads_u64 = opt_u64(map, "threads", 0)?;
+    let json_threads = usize::try_from(json_threads_u64)
+        .map_err(|_| LeafMdError::InvalidJson("'threads' out of range".to_string()))?;
     let threads = cli_threads.unwrap_or(json_threads);
-    let include_tiles = map
-        .get("include_tiles")
-        .and_then(JsonValue::as_bool)
-        .unwrap_or(false);
+    let include_tiles = opt_bool(map, "include_tiles", false)?;
 
     let images = match mode {
         "synthetic" => {
-            let seed = map.get("seed").and_then(JsonValue::as_u64).unwrap_or(42);
-            let count = map
+            let seed = opt_u64(map, "seed", 42)?;
+            let count_u64 = map
                 .get("count")
                 .and_then(JsonValue::as_u64)
-                .ok_or_else(|| LeafMdError::InvalidJson("missing 'count'".to_string()))?
-                as usize;
+                .ok_or_else(|| {
+                    LeafMdError::InvalidJson("missing or invalid 'count'".to_string())
+                })?;
+            let count = usize::try_from(count_u64)
+                .map_err(|_| LeafMdError::InvalidJson("'count' out of range".to_string()))?;
+            if count > MAX_SYNTHETIC_IMAGES {
+                return Err(LeafMdError::BufferTooLarge {
+                    got: count,
+                    max: MAX_SYNTHETIC_IMAGES,
+                });
+            }
             let width = req_u32(map, "width")?;
             let height = req_u32(map, "height")?;
             let ch_u32 = req_u32(map, "channels")?;
             let channels =
                 u8::try_from(ch_u32).map_err(|_| LeafMdError::UnsupportedChannels(u8::MAX))?;
-            let mut out = Vec::with_capacity(count);
+            let per_image = checked_buffer_len(width, height, channels)?;
+            let total_bytes = count
+                .checked_mul(per_image)
+                .ok_or(LeafMdError::DimensionOverflow)?;
+            if total_bytes > MAX_BATCH_BYTES {
+                return Err(LeafMdError::BufferTooLarge {
+                    got: total_bytes,
+                    max: MAX_BATCH_BYTES,
+                });
+            }
+            let mut out = Vec::new();
+            out.try_reserve_exact(count)
+                .map_err(|_| LeafMdError::Io("unable to reserve batch buffer".to_string()))?;
             for i in 0..count {
                 out.push(generate_synthetic_image(seed, i, width, height, channels)?);
             }
@@ -210,11 +256,7 @@ fn parse_request(
                 let ch_u32 = req_u32(im, "channels")?;
                 let channels =
                     u8::try_from(ch_u32).map_err(|_| LeafMdError::UnsupportedChannels(u8::MAX))?;
-                let cs = parse_color_space(
-                    im.get("color_space")
-                        .and_then(JsonValue::as_str)
-                        .unwrap_or("srgb"),
-                )?;
+                let cs = parse_color_space(opt_str(im, "color_space", "srgb")?)?;
                 let raw_data = im
                     .get("data")
                     .and_then(JsonValue::as_array)
