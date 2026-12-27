@@ -66,12 +66,12 @@ Recorded from `benchmarks/results/BENCHMARK.md`:
 
 | Engine | Workload | Engine MPix/s | Subprocess MPix/s | p50 (ms) | p95 (ms) | Total (ms) |
 |---|---|---:|---:|---:|---:|---:|
-| Rust (release, 1t) | `16x1024x1024x3` | 24.768 | 24.065 | 42.112 | 43.686 | 677.364 |
-| Rust (release, 14t) | `16x1024x1024x3` | 169.932 | 135.651 | 59.615 | 69.977 | 98.729 |
-| Rust (release, 1t) | `2x128x128x3` | 1.494 | 1.295 | 10.967 | 10.994 | 21.935 |
-| Pure Python (stdlib, 1t) | `2x128x128x3` | 0.048 | n/a | 340.892 | 341.249 | 681.79 |
+| Rust (release, 1t) | `16x1024x1024x3` | 22.93 | 22.329 | 46.103 | 47.511 | 731.684 |
+| Rust (release, 14t) | `16x1024x1024x3` | 161.911 | 130.538 | 61.443 | 70.381 | 103.62 |
+| Rust (release, 1t) | `2x128x128x3` | 1.287 | 1.137 | 12.729 | 12.89 | 25.458 |
+| Pure Python (stdlib, 1t) | `2x128x128x3` | 0.028 | n/a | 583.873 | 586.03 | 1167.749 |
 
-Single-thread Rust vs pure-Python speedup on `2x128x128x3`: **31.1x** (in-engine time).
+Single-thread Rust vs pure-Python speedup on `2x128x128x3`: **45.9x** (in-engine time).
 
 ## License
 

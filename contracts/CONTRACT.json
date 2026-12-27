@@ -7,10 +7,10 @@
     "primary": "MPix/s",
     "secondary": "p95 per-image latency (ms)",
     "parity_threshold_l2": 1e-5,
-    "measured_rust_1t_mpix_s": 24.768,
-    "measured_rust_14t_mpix_s": 169.932,
-    "measured_rust_14t_subprocess_mpix_s": 135.651,
-    "measured_rust_14t_p95_ms": 69.977,
+    "measured_rust_1t_mpix_s": 22.93,
+    "measured_rust_14t_mpix_s": 161.911,
+    "measured_rust_14t_subprocess_mpix_s": 130.538,
+    "measured_rust_14t_p95_ms": 70.381,
     "measured_max_tile_l2_diff": 2.389127503654614e-06
   },
   "invariants": [
