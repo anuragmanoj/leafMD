@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -18,7 +19,7 @@ def find_leafmd_binary(repo_root: Path | None = None) -> Path:
         base / "target" / "release" / "leafmd",
         base / "target" / "debug" / "leafmd",
     ):
-        if candidate.is_file():
+        if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
     found = shutil.which("leafmd")
     if found:
