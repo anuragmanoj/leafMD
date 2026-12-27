@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::calibrate::{calibrate_kl_divergence, calibrate_minmax};
@@ -207,3 +208,88 @@ pub fn process_batch_single(
     })
 }
 
+/// Resolves the effective worker thread count for a batch of length `image_count`.
+pub fn effective_threads(requested: usize, image_count: usize) -> usize {
+    if image_count <= 1 {
+        return 1;
+    }
+    let auto = if requested == 0 {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    } else {
+        requested
+    };
+    auto.max(1).min(image_count)
+}
+
+/// Processes a batch using scoped-thread atomic work-stealing and deterministic output ordering.
+pub fn process_batch(images: &[ImageBuffer], config: &PipelineConfig) -> Result<BatchResult> {
+    validate_config(config)?;
+    if images.is_empty() {
+        return Ok(BatchResult {
+            images: Vec::new(),
+            total_ms: 0.0,
+            mpix_per_sec: 0.0,
+            threads_used: 1,
+        });
+    }
+
+    let threads_used = effective_threads(config.threads, images.len());
+    if threads_used == 1 {
+        return process_batch_single(images, config);
+    }
+
+    let start = Instant::now();
+    let next_idx = AtomicUsize::new(0);
+    let worker_outputs: Result<Vec<Vec<ImageResult>>> = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads_used);
+        for _ in 0..threads_used {
+            let next_ref = &next_idx;
+            handles.push(scope.spawn(move || -> Result<Vec<ImageResult>> {
+                let mut scratch = ScratchBuffers::default();
+                let mut local = Vec::new();
+                loop {
+                    let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                    if idx >= images.len() {
+                        break;
+                    }
+                    local.push(process_image(idx, &images[idx], config, &mut scratch)?);
+                }
+                Ok(local)
+            }));
+        }
+        let mut collected = Vec::with_capacity(threads_used);
+        for handle in handles {
+            let res = handle.join().map_err(|_| {
+                crate::types::LeafMdError::Io("worker thread panicked".to_string())
+            })??;
+            collected.push(res);
+        }
+        Ok(collected)
+    });
+
+    let mut results = Vec::with_capacity(images.len());
+    for batch in worker_outputs? {
+        results.extend(batch);
+    }
+    results.sort_unstable_by_key(|r| r.index);
+
+    let total_pixels: u64 = images
+        .iter()
+        .map(|img| u64::from(img.width()) * u64::from(img.height()))
+        .sum();
+    let total_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let mpix_per_sec = if total_ms > 0.0 {
+        (total_pixels as f64 / 1_000_000.0) / (total_ms / 1000.0)
+    } else {
+        0.0
+    };
+
+    Ok(BatchResult {
+        images: results,
+        total_ms,
+        mpix_per_sec,
+        threads_used,
+    })
+}

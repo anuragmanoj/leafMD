@@ -12,7 +12,7 @@ pub use color::{
     srgb_f32_to_linear, srgb_u8_to_linear, to_linear, to_linear_into, SRGB_TO_LINEAR_LUT,
 };
 pub use pipeline::{
-    checksum_tiles, process_batch_single, process_image,
+    checksum_tiles, effective_threads, process_batch, process_batch_single, process_image,
     BatchResult, CalibrationMethod, ImageResult, PipelineConfig, ScratchBuffers,
 };
 pub use resize::{
