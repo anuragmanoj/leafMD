@@ -21,11 +21,12 @@ pub fn map_coord(idx: i64, len: i64, mode: PadMode) -> Option<usize> {
         PadMode::Reflect => {
             if len == 1 {
                 Some(0)
-            } else {
-                let period = 2 * (len - 1);
+            } else if let Some(period) = len.checked_sub(1).and_then(|d| d.checked_mul(2)) {
                 let rem = idx.rem_euclid(period);
                 let mapped = if rem >= len { period - rem } else { rem };
                 Some(mapped as usize)
+            } else {
+                Some(idx.clamp(0, len - 1) as usize)
             }
         }
     }
