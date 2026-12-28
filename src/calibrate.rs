@@ -51,12 +51,14 @@ pub fn calibrate_minmax(data: &[f32], channels: u8) -> Result<CalibrationStats> 
         }
     }
 
+    let mut mean64 = [0.0_f64; 3];
     let mut mean = [0.0_f32; 3];
     let mut sum_sq = [0.0_f64; 3];
     let mut hist = vec![0_u32; HIST_BINS * 3];
     let inv_n = 1.0 / px_count as f64;
     for ch in 0..active {
-        mean[ch] = (sum[ch] * inv_n) as f32;
+        mean64[ch] = sum[ch] * inv_n;
+        mean[ch] = mean64[ch] as f32;
     }
 
     let mut bin_scales = [0.0_f64; 3];
@@ -70,7 +72,7 @@ pub fn calibrate_minmax(data: &[f32], channels: u8) -> Result<CalibrationStats> 
     for px in data.chunks_exact(c) {
         for ch in 0..active {
             let v = px[ch];
-            let diff = f64::from(v) - f64::from(mean[ch]);
+            let diff = f64::from(v) - mean64[ch];
             sum_sq[ch] += diff * diff;
             let bin = if bin_scales[ch] > 0.0 {
                 let raw = (f64::from(v) - f64::from(min_v[ch])) * bin_scales[ch];

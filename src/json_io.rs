@@ -5,6 +5,15 @@ use crate::types::{LeafMdError, Result};
 
 const MAX_DEPTH: usize = 64;
 
+/// Maximum permitted JSON input size in bytes (128 MiB).
+pub const MAX_JSON_BYTES: usize = 128 * 1024 * 1024;
+
+/// Maximum permitted JSON value nodes per document.
+pub const MAX_JSON_NODES: usize = 16_777_216;
+
+/// Maximum exact unsigned integer representable without loss in IEEE-754 `f64` (`2^53 - 1`).
+const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0_f64;
+
 /// Minimal RFC 8259 JSON value representation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum JsonValue {
@@ -57,11 +66,10 @@ impl JsonValue {
         }
     }
 
-    /// Converts an integral finite JSON number to `u64` if exact and non-negative.
+    /// Converts an integral finite JSON number to `u64` if exact within IEEE-754 `f64` precision.
     pub fn as_u64(&self) -> Option<u64> {
         let n = self.as_f64()?;
-        // 2^64 is the exact f64 value that u64::MAX rounds up to; exclude it strictly.
-        if n >= 0.0 && n.fract() == 0.0 && n < 18_446_744_073_709_551_616.0_f64 {
+        if n >= 0.0 && n.fract() == 0.0 && n <= MAX_SAFE_INT {
             Some(n as u64)
         } else {
             None
@@ -73,6 +81,7 @@ struct Parser<'a> {
     input: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    nodes: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -81,7 +90,16 @@ impl<'a> Parser<'a> {
             input,
             bytes: input.as_bytes(),
             pos: 0,
+            nodes: 0,
         }
+    }
+
+    fn count_node(&mut self) -> Result<()> {
+        self.nodes = self.nodes.saturating_add(1);
+        if self.nodes > MAX_JSON_NODES {
+            return Err(self.err("JSON node limit exceeded"));
+        }
+        Ok(())
     }
 
     fn err(&self, msg: impl Into<String>) -> LeafMdError {
@@ -119,6 +137,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_value(&mut self, depth: usize) -> Result<JsonValue> {
+        self.count_node()?;
         self.skip_ws();
         match self
             .peek()
@@ -323,6 +342,12 @@ impl<'a> Parser<'a> {
 
 /// Parses a strict JSON document into a [`JsonValue`].
 pub fn parse_json(input: &str) -> Result<JsonValue> {
+    if input.len() > MAX_JSON_BYTES {
+        return Err(LeafMdError::BufferTooLarge {
+            got: input.len(),
+            max: MAX_JSON_BYTES,
+        });
+    }
     let mut parser = Parser::new(input);
     let value = parser.parse_value(0)?;
     parser.skip_ws();
@@ -352,7 +377,7 @@ fn write_escaped_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
-fn write_value(out: &mut String, value: &JsonValue) -> Result<()> {
+fn write_value(out: &mut String, value: &JsonValue, depth: usize) -> Result<()> {
     match value {
         JsonValue::Null => out.push_str("null"),
         JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -365,16 +390,26 @@ fn write_value(out: &mut String, value: &JsonValue) -> Result<()> {
         }
         JsonValue::String(s) => write_escaped_string(out, s),
         JsonValue::Array(items) => {
+            if depth >= MAX_DEPTH {
+                return Err(LeafMdError::InvalidJson(
+                    "nesting depth exceeded during serialization".to_string(),
+                ));
+            }
             out.push('[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
-                write_value(out, item)?;
+                write_value(out, item, depth + 1)?;
             }
             out.push(']');
         }
         JsonValue::Object(map) => {
+            if depth >= MAX_DEPTH {
+                return Err(LeafMdError::InvalidJson(
+                    "nesting depth exceeded during serialization".to_string(),
+                ));
+            }
             out.push('{');
             for (i, (k, v)) in map.iter().enumerate() {
                 if i > 0 {
@@ -382,7 +417,7 @@ fn write_value(out: &mut String, value: &JsonValue) -> Result<()> {
                 }
                 write_escaped_string(out, k);
                 out.push(':');
-                write_value(out, v)?;
+                write_value(out, v, depth + 1)?;
             }
             out.push('}');
         }
@@ -393,6 +428,6 @@ fn write_value(out: &mut String, value: &JsonValue) -> Result<()> {
 /// Serializes a [`JsonValue`] into compact RFC 8259 JSON.
 pub fn to_json_string(value: &JsonValue) -> Result<String> {
     let mut out = String::new();
-    write_value(&mut out, value)?;
+    write_value(&mut out, value, 0)?;
     Ok(out)
 }

@@ -5,8 +5,9 @@ use std::io::{self, Read, Write};
 use std::time::Instant;
 
 use leafmd::{
-    checked_buffer_len, parse_json, process_batch, to_json_string, BatchResult, CalibrationMethod,
-    ColorSpace, ImageBuffer, JsonValue, LeafMdError, PadMode, PipelineConfig, Result, TileSpec,
+    checked_buffer_len, json_io::MAX_JSON_BYTES, parse_json, process_batch, to_json_string,
+    BatchResult, CalibrationMethod, ColorSpace, ImageBuffer, JsonValue, LeafMdError, PadMode,
+    PipelineConfig, Result, TileSpec,
 };
 
 fn splitmix64_next(state: &mut u64) -> u64 {
@@ -249,6 +250,7 @@ fn parse_request(
                 .and_then(JsonValue::as_array)
                 .ok_or_else(|| LeafMdError::InvalidJson("missing 'images' array".to_string()))?;
             let mut out = Vec::with_capacity(arr.len());
+            let mut total_bytes: usize = 0;
             for (i, item) in arr.iter().enumerate() {
                 let im = req_obj(item, &format!("images[{i}]"))?;
                 let width = req_u32(im, "width")?;
@@ -256,12 +258,28 @@ fn parse_request(
                 let ch_u32 = req_u32(im, "channels")?;
                 let channels =
                     u8::try_from(ch_u32).map_err(|_| LeafMdError::UnsupportedChannels(u8::MAX))?;
+                let expected = checked_buffer_len(width, height, channels)?;
+                total_bytes = total_bytes
+                    .checked_add(expected)
+                    .ok_or(LeafMdError::DimensionOverflow)?;
+                if total_bytes > MAX_BATCH_BYTES {
+                    return Err(LeafMdError::BufferTooLarge {
+                        got: total_bytes,
+                        max: MAX_BATCH_BYTES,
+                    });
+                }
                 let cs = parse_color_space(opt_str(im, "color_space", "srgb")?)?;
                 let raw_data = im
                     .get("data")
                     .and_then(JsonValue::as_array)
                     .ok_or_else(|| LeafMdError::InvalidJson(format!("images[{i}].data missing")))?;
-                let mut bytes = Vec::with_capacity(raw_data.len());
+                if raw_data.len() != expected {
+                    return Err(LeafMdError::LengthMismatch {
+                        expected,
+                        got: raw_data.len(),
+                    });
+                }
+                let mut bytes = Vec::with_capacity(expected);
                 for (j, bv) in raw_data.iter().enumerate() {
                     let n = bv.as_u64().ok_or_else(|| {
                         LeafMdError::InvalidJson(format!("images[{i}].data[{j}] invalid byte"))
@@ -429,6 +447,25 @@ fn encode_response(batch: &BatchResult, include_tiles: bool, wall_ms: f64) -> Js
     JsonValue::Object(out)
 }
 
+fn read_bounded_utf8<R: Read>(reader: R, max_bytes: usize) -> Result<String> {
+    let mut buf = Vec::new();
+    let limit = u64::try_from(max_bytes)
+        .ok()
+        .and_then(|n| n.checked_add(1))
+        .ok_or(LeafMdError::DimensionOverflow)?;
+    reader
+        .take(limit)
+        .read_to_end(&mut buf)
+        .map_err(|e| LeafMdError::Io(e.to_string()))?;
+    if buf.len() > max_bytes {
+        return Err(LeafMdError::BufferTooLarge {
+            got: buf.len(),
+            max: max_bytes,
+        });
+    }
+    String::from_utf8(buf).map_err(|_| LeafMdError::InvalidJson("input is not valid UTF-8".into()))
+}
+
 fn run_cli() -> Result<()> {
     let mut input_path: Option<String> = None;
     let mut output_path: Option<String> = None;
@@ -469,14 +506,11 @@ fn run_cli() -> Result<()> {
     }
 
     let raw_input = match input_path {
-        Some(path) => fs::read_to_string(&path).map_err(|e| LeafMdError::Io(e.to_string()))?,
-        None => {
-            let mut buf = String::new();
-            io::stdin()
-                .read_to_string(&mut buf)
-                .map_err(|e| LeafMdError::Io(e.to_string()))?;
-            buf
+        Some(path) => {
+            let file = fs::File::open(&path).map_err(|e| LeafMdError::Io(e.to_string()))?;
+            read_bounded_utf8(file, MAX_JSON_BYTES)?
         }
+        None => read_bounded_utf8(io::stdin(), MAX_JSON_BYTES)?,
     };
 
     let wall_start = Instant::now();

@@ -208,6 +208,9 @@ pub fn process_batch_single(
     })
 }
 
+/// Upper bound on worker threads spawned per batch to prevent thread-exhaustion DoS.
+pub const MAX_WORKER_THREADS: usize = 64;
+
 /// Resolves the effective worker thread count for a batch of length `image_count`.
 pub fn effective_threads(requested: usize, image_count: usize) -> usize {
     if image_count <= 1 {
@@ -220,7 +223,7 @@ pub fn effective_threads(requested: usize, image_count: usize) -> usize {
     } else {
         requested
     };
-    auto.max(1).min(image_count)
+    auto.clamp(1, MAX_WORKER_THREADS).min(image_count)
 }
 
 /// Processes a batch using scoped-thread atomic work-stealing and deterministic output ordering.
