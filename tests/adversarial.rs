@@ -71,12 +71,18 @@ fn json_depth_limit_rejects_ten_thousand_nested_containers() {
 }
 
 #[test]
-fn json_integer_precision_rejects_imprecise_u64() {
-    let imprecise = parse_json("9007199254740993").expect("valid JSON number");
-    assert_eq!(imprecise.as_u64(), None);
+fn json_integer_precision_preserves_exact_u64_and_rejects_fractional_rounding() {
+    let exact_above_f64 = parse_json("9007199254740993").expect("valid JSON integer");
+    assert_eq!(exact_above_f64.as_u64(), Some(9_007_199_254_740_993));
 
-    let exact_max = parse_json("9007199254740991").expect("valid JSON number");
-    assert_eq!(exact_max.as_u64(), Some(9_007_199_254_740_991));
+    let u64_max = parse_json("18446744073709551615").expect("valid u64::MAX");
+    assert_eq!(u64_max.as_u64(), Some(u64::MAX));
+
+    let rounded_half = parse_json("9007199254740990.5").expect("valid JSON float");
+    assert_eq!(rounded_half.as_u64(), None);
+
+    let rounded_tiny_frac = parse_json("1.0000000000000001").expect("valid JSON float");
+    assert_eq!(rounded_tiny_frac.as_u64(), None);
 
     let negative = parse_json("-1").expect("valid JSON number");
     assert_eq!(negative.as_u64(), None);
@@ -207,4 +213,13 @@ fn cli_rejects_invalid_utf8_and_malformed_pixel_payloads() {
     let (code, _, stderr) = run_cli_bytes(bad_byte.as_bytes());
     assert_eq!(code, Some(1));
     assert!(stderr.contains("out of u8 range"), "stderr: {stderr}");
+
+    let null_entries = vec!["null"; 10_000].join(",");
+    let many_nulls = format!(r#"{{"mode":"pixels",{tile},"images":[{null_entries}]}}"#);
+    let (code, _, stderr) = run_cli_bytes(many_nulls.as_bytes());
+    assert_eq!(code, Some(1));
+    assert!(
+        stderr.contains("images[0] must be an object"),
+        "stderr: {stderr}"
+    );
 }

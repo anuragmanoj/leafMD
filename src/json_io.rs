@@ -11,14 +11,12 @@ pub const MAX_JSON_BYTES: usize = 128 * 1024 * 1024;
 /// Maximum permitted JSON value nodes per document.
 pub const MAX_JSON_NODES: usize = 16_777_216;
 
-/// Maximum exact unsigned integer representable without loss in IEEE-754 `f64` (`2^53 - 1`).
-const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0_f64;
-
 /// Minimal RFC 8259 JSON value representation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum JsonValue {
     Null,
     Bool(bool),
+    Uint(u64),
     Number(f64),
     String(String),
     Array(Vec<JsonValue>),
@@ -53,6 +51,7 @@ impl JsonValue {
     /// Returns the finite floating-point number if this value is a JSON number.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
+            Self::Uint(u) => Some(*u as f64),
             Self::Number(n) if n.is_finite() => Some(*n),
             _ => None,
         }
@@ -66,13 +65,11 @@ impl JsonValue {
         }
     }
 
-    /// Converts an integral finite JSON number to `u64` if exact within IEEE-754 `f64` precision.
+    /// Returns the exact `u64` value when parsed from an integral non-negative JSON token.
     pub fn as_u64(&self) -> Option<u64> {
-        let n = self.as_f64()?;
-        if n >= 0.0 && n.fract() == 0.0 && n <= MAX_SAFE_INT {
-            Some(n as u64)
-        } else {
-            None
+        match self {
+            Self::Uint(u) => Some(*u),
+            _ => None,
         }
     }
 }
@@ -244,7 +241,8 @@ impl<'a> Parser<'a> {
 
     fn parse_number(&mut self) -> Result<JsonValue> {
         let start = self.pos;
-        if self.peek() == Some(b'-') {
+        let is_neg = self.peek() == Some(b'-');
+        if is_neg {
             self.pos += 1;
         }
         match self.next_byte()? {
@@ -260,7 +258,9 @@ impl<'a> Parser<'a> {
             }
             _ => return Err(self.err("invalid number")),
         }
+        let mut has_frac_or_exp = false;
         if self.peek() == Some(b'.') {
+            has_frac_or_exp = true;
             self.pos += 1;
             let frac_start = self.pos;
             while matches!(self.peek(), Some(b'0'..=b'9')) {
@@ -271,6 +271,7 @@ impl<'a> Parser<'a> {
             }
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
+            has_frac_or_exp = true;
             self.pos += 1;
             if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.pos += 1;
@@ -285,6 +286,11 @@ impl<'a> Parser<'a> {
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|_| self.err("invalid number UTF-8"))?;
+        if !is_neg && !has_frac_or_exp {
+            if let Ok(u) = s.parse::<u64>() {
+                return Ok(JsonValue::Uint(u));
+            }
+        }
         let n = s
             .parse::<f64>()
             .map_err(|_| self.err("number parse failed"))?;
@@ -381,6 +387,9 @@ fn write_value(out: &mut String, value: &JsonValue, depth: usize) -> Result<()> 
     match value {
         JsonValue::Null => out.push_str("null"),
         JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        JsonValue::Uint(u) => {
+            let _ = write!(out, "{u}");
+        }
         JsonValue::Number(n) => {
             if !n.is_finite() {
                 return Err(LeafMdError::NonFiniteValue("JSON serialization"));

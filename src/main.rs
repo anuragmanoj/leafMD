@@ -249,7 +249,7 @@ fn parse_request(
                 .get("images")
                 .and_then(JsonValue::as_array)
                 .ok_or_else(|| LeafMdError::InvalidJson("missing 'images' array".to_string()))?;
-            let mut out = Vec::with_capacity(arr.len());
+            let mut out = Vec::new();
             let mut total_bytes: usize = 0;
             for (i, item) in arr.iter().enumerate() {
                 let im = req_obj(item, &format!("images[{i}]"))?;

@@ -34,5 +34,5 @@ We aim to acknowledge reports within 72 hours and publish a fix promptly once re
 - **Numerical and Arithmetic Safety:**
   - All `f32` inputs and outputs are validated for finiteness (`!is_nan() && !is_infinite()`).
   - Calibration variance accumulates in `f64` using the `f64` mean to avoid catastrophic precision loss on large adjacent floats.
-  - `JsonValue::as_u64` rejects values above `2^53 - 1` (`9,007,199,254,740,991`) to prevent silent IEEE-754 integer rounding.
+  - `JsonValue::as_u64` preserves exact `u64` integer tokens via `JsonValue::Uint` and rejects fractional/float tokens (including values that round to integers in `f64`).
   - Dimension, stride, and reflection period calculations use checked arithmetic to prevent signed/unsigned overflow panics.
